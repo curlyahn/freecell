@@ -251,7 +251,7 @@ const SUIT=['♣','♦','♥','♠'], RANK=['A','2','3','4','5','6','7','8','9',
 const rank=c=>c>>2, suit=c=>c&3, red=c=>{const s=c&3;return s===1||s===2};
 const q=id=>document.getElementById(id);
 const board=q('board');
-let over=false, finishing=false, S, hist=[], sel=null, L={}, timerId=null, startTs=0, elapsed=0, won=false, paused=false;
+let over=false, finishing=false, winShown=false, winT=null, winBonus=0, skipWin=false, quiet=false, S, hist=[], sel=null, L={}, timerId=null, startTs=0, elapsed=0, won=false, paused=false;
 const cardEl=[];
 
 /* Sound effects, synthesized with Web Audio (no audio files):
@@ -265,7 +265,7 @@ const Sfx=(()=>{
       try{ctx=new AC()}catch(e){return null}
       const comp=ctx.createDynamicsCompressor();comp.threshold.value=-18;comp.ratio.value=3;
       const tone=ctx.createBiquadFilter();tone.type='lowpass';tone.frequency.value=9000;
-      const master=ctx.createGain();master.gain.value=2.2;
+      const master=ctx.createGain();master.gain.value=1.1;
       comp.connect(tone);tone.connect(master);master.connect(ctx.destination);
       dry=ctx.createGain();dry.connect(comp);
       // small room reverb from a generated impulse
@@ -511,7 +511,7 @@ function apply(m){
   if(m.dst.k==='found'){
     const s=suit(moved[0]);
     if(S.fslot[s]<0){const used=new Set(S.fslot);let f=m.dst.slot!=null&&!used.has(m.dst.slot)?m.dst.slot:[0,1,2,3].find(x=>!used.has(x));S.fslot[s]=f}
-    S.found[s]++; S.score+=10; popLater(moved[0]); Sfx.play('found',reduced()?0:560,rank(moved[0]));
+    S.found[s]++; S.score+=10; popLater(moved[0]); if(!quiet) Sfx.play('found',reduced()?0:560,rank(moved[0]));
   }
   else if(m.dst.k==='cell') S.cells[m.dst.i]=moved[0];
   else S.cols[m.dst.i].push(...moved);
@@ -713,9 +713,31 @@ function checkWin(){
   won=true;stopTimer();sel=null;
   const bonus=Math.max(0,Math.round(600-elapsed/1000));S.score+=bonus;render();persist();
   const st=loadStats();const sec=Math.round(elapsed/1000);st.won++;st.streak++;st.best=st.best?Math.min(st.best,sec):sec;saveStats(st);
+  winBonus=bonus;
+  if(skipWin){finishWin();return}
   Sfx.play('win',250);
-  setTimeout(()=>cascade(()=>{confetti();setTimeout(()=>winSheet(bonus),350)}),600);
+  winT=setTimeout(()=>{winT=null;cascade(()=>{if(winShown)return;confetti();winT=setTimeout(finishWin,350)})},600);
 }
+function finishWin(){
+  if(winShown) return;
+  winShown=true;clearTimeout(winT);winT=null;
+  winSheet(winBonus);
+}
+/* any tap during the finish ends the animation at once and shows the result */
+function skipFinish(){
+  if(finishing&&!won){
+    autoToken++;quiet=true;
+    let m;while((m=findAuto(true))) apply(m);
+    quiet=false;pops=[];cardEl.forEach(stopFly);render(false);
+    skipWin=true;checkWin();skipWin=false;
+    return;
+  }
+  if(won&&!winShown){stopFx();finishWin()}
+}
+addEventListener('pointerdown',e=>{
+  if(!ov.hidden) return;
+  if(finishing||(won&&!winShown)){e.preventDefault();e.stopPropagation();skipFinish()}
+},{capture:true});
 /* game over: free cells full, no empty column, and no card can go anywhere */
 function hasMove(){
   if(S.cells.includes(null)||S.cols.some(c=>!c.length)) return true;
@@ -844,7 +866,6 @@ function cascade(done){
     setTimeout(()=>{if(!fx){cv.hidden=true;cv.style.transition=''}},750);
     done();
   };
-  cv.onclick=finish;
   toast('화면을 누르면 건너뛰어요');
   (function frame(now){
     if(me.stop)return;
@@ -886,7 +907,7 @@ function confetti(){
 /* game flow */
 function abandon(){if(S&&S.counted&&!won){const st=loadStats();st.streak=0;saveStats(st)}}
 function start(n,state){
-  autoToken++;stopTimer();stopFx();elapsed=0;won=false;over=false;finishing=false;board.classList.remove('over');paused=false;sel=null;hist=[];pops=[];
+  autoToken++;stopTimer();stopFx();clearTimeout(winT);winT=null;winShown=false;elapsed=0;won=false;over=false;finishing=false;board.classList.remove('over');paused=false;sel=null;hist=[];pops=[];
   cardEl.forEach(e=>{e.style.visibility='';e.classList.remove('pop','hint','shake')});
   S=state||fresh(n);
   q('time').textContent=fmt(0);
